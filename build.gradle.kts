@@ -10,9 +10,9 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 plugins {
-    kotlin("jvm") version "2.4.21"
-    id("org.jetbrains.compose") version "1.12.2"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
+    id("org.jetbrains.compose") version "1.13.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
 
@@ -47,7 +47,7 @@ dependencies {
     implementation("org.apache.pdfbox:pdfbox:3.0.8")
 
     // OCR (needs a native Tesseract install, e.g. `brew install tesseract tesseract-lang`)
-    implementation("net.sourceforge.tess4j:tess4j:5.20.0")
+    implementation("net.sourceforge.tess4j:tess4j:5.21.0")
 
     // macOS Keychain access for a PIN the user chooses to remember (also pulled in by tess4j; pinned here explicitly)
     implementation("net.java.dev.jna:jna:5.19.1")
@@ -70,7 +70,7 @@ dependencies {
     // Testing
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.exposed:exposed-core:0.61.0")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.14.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
     testImplementation(compose.uiTest)
 }
 
