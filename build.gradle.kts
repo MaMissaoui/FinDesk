@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -395,35 +396,100 @@ tasks.matching { it.name == "verifyInstallerIcon" }.configureEach { mustRunAfter
 // decoder). Other vendors' builds below 21.0.13.0.3 also still trust the CAs that CVE-2026-114820 removed
 // from the store (Temurin itself had already dropped those roots); 21.0.13.1 carries both fixes.
 // Raise the minimum with every OpenJDK security release.
-//   ./gradlew checkBundledJdk
+// Two tasks enforce it, because the JDK the build runs on and the runtime that ends up in the app are not
+// the same thing: checkBundledJdk fails early, on the JDK itself, before anything is packaged, while
+// checkBundledRuntime reads the runtime image that jpackage really copies in — an image Compose may have
+// kept UP-TO-DATE and reused from an earlier build instead of rebuilding from that JDK.
+//   ./gradlew checkBundledJdk checkBundledRuntime
 val minimumBundledJdk = "21.0.13.1"
 
-tasks.register("checkBundledJdk") {
+/**
+ * The check both bundled-JDK tasks share: reads JAVA_VERSION from the `release` file in [home] — the JDK
+ * the build runs on, or the runtime image jlink built from it — and fails the build when it is older than
+ * [minimumBundledJdk]. [label] names the checked thing in the messages; [fix] says what to do about it.
+ */
+fun checkJdkAtLeast(label: String, home: File, fix: String) {
+    val release = File(home, "release")
+    check(release.isFile) { "No 'release' file in the $label ($home). $fix" }
+    val version = release.readLines()
+        .firstOrNull { it.startsWith("JAVA_VERSION=") }
+        ?.substringAfter('=')
+        ?.trim('"')
+        .takeIf { !it.isNullOrEmpty() }
+    check(version != null) { "'release' in $home has no JAVA_VERSION, so the $label's version is unknown. $fix" }
+    // compareToIgnoreOptional compares the version numbers only, so a vendor's +N build suffix never passes
+    val found = Runtime.Version.parse(version)
+    val required = Runtime.Version.parse(minimumBundledJdk)
+    check(found.compareToIgnoreOptional(required) >= 0) {
+        "The $label at $home is $version, but packaging requires at least $minimumBundledJdk. $fix"
+    }
+    println("${label.replaceFirstChar { it.uppercase() }} OK: $version at $home")
+}
+
+val checkBundledJdk = tasks.register("checkBundledJdk") {
     group = "verification"
     description = "Fails when the JDK the app would bundle is older than $minimumBundledJdk"
     doLast {
-        val home = File(compose.desktop.application.javaHome)
-        val release = File(home, "release")
-        check(release.isFile) { "No 'release' file in the JDK to be bundled ($home); run the build on a full JDK" }
-        val version = release.readLines()
-            .firstOrNull { it.startsWith("JAVA_VERSION=") }
-            ?.substringAfter('=')
-            ?.trim('"')
-            .takeIf { !it.isNullOrEmpty() }
-        check(version != null) { "'release' in $home has no JAVA_VERSION, so the bundled JDK's version is unknown" }
-        // compareToIgnoreOptional compares the version numbers only, so a vendor's +N build suffix never passes
-        val found = Runtime.Version.parse(version)
-        val required = Runtime.Version.parse(minimumBundledJdk)
-        check(found.compareToIgnoreOptional(required) >= 0) {
-            "The bundled JDK at $home is $version, but packaging requires at least $minimumBundledJdk. Update the JDK the build runs on and package again."
-        }
-        println("Bundled JDK OK: $version at $home")
+        checkJdkAtLeast(
+            "bundled JDK",
+            File(compose.desktop.application.javaHome),
+            "Run the build on a full JDK of at least $minimumBundledJdk and package again.",
+        )
     }
 }
 
 // Every packaging path (plain and release) builds its runtime image through createRuntimeImage, so one hook
-// covers them all; test, run and ktlintCheck never bundle a runtime and stay independent of the check
-tasks.matching { it.name == "createRuntimeImage" }.configureEach { dependsOn("checkBundledJdk") }
+// covers them all; test, run and ktlintCheck never bundle a runtime and stay independent of the check.
+// Compose registers its tasks only after the build script has run, hence the name match instead of a typed
+// tasks.named(...) handle.
+tasks.matching { it.name == "createRuntimeImage" }.configureEach {
+    // The early check: a JDK that is too old fails the build before anything is packaged, even when the
+    // runtime image below is UP-TO-DATE and would be reused
+    dependsOn(checkBundledJdk)
+    // Compose leaves the task's javaHome @Internal, so a JDK update alone keeps the task UP-TO-DATE and the
+    // app keeps the old runtime (a local 1.26.0 build got 21.0.13.0.2 that way while the check above
+    // passed with 21.0.13.1). The release file identifies the JDK, so its content is an input and jlink reruns on any
+    // JDK change. The provider is evaluated only while Gradle fingerprints this task, so builds that never
+    // package (test, run, ktlintCheck) never read the file; a JDK without one (a JRE) changes the input
+    // instead of failing the build, and checkBundledJdk is what reports that case properly.
+    inputs.property(
+        "bundledJdkRelease",
+        providers.provider {
+            val home = File(compose.desktop.application.javaHome)
+            val release = File(home, "release")
+            if (release.isFile) release.readText() else "no release file in $home"
+        },
+    )
+}
+
+val checkBundledRuntime = tasks.register("checkBundledRuntime") {
+    group = "verification"
+    description = "Fails when the runtime image the app would bundle is older than $minimumBundledJdk"
+    // The string dependency resolves when the task graph is built, after Compose has registered the task
+    dependsOn("createRuntimeImage")
+    // A runtime image that createRuntimeImage reused may predate the current JDK, so this never passes as
+    // up to date: it checks what is actually in the image, not what its inputs say should be there
+    outputs.upToDateWhen { false }
+    doLast {
+        // The image directory is taken from the task that builds it, so a Compose layout change follows it
+        val runtimeImage = tasks.named("createRuntimeImage", AbstractJLinkTask::class).get().destinationDir.get().asFile
+        checkJdkAtLeast(
+            "bundled runtime image",
+            runtimeImage,
+            "Delete it so the image is rebuilt from the current JDK, then package again.",
+        )
+    }
+}
+
+// The jpackage tasks — the app image and every installer, plain and release variants — wait for the runtime
+// check, so nothing that ships a runtime is built from an image that failed it. The package…ForCurrentOS
+// aggregates reach these tasks through their per-format dependencies, and notarizeDmg runs after packageDmg.
+val runtimeBundlingTasks = setOf(
+    "createDistributable", "createReleaseDistributable",
+    "packageDmg", "packageMsi", "packageExe", "packageDeb", "packageRpm",
+    "packageReleaseDmg", "packageReleaseMsi", "packageReleaseExe", "packageReleaseDeb", "packageReleaseRpm",
+)
+tasks.matching { it.name in runtimeBundlingTasks }.configureEach { dependsOn(checkBundledRuntime) }
 
 // One-step local install on macOS: builds the self-contained FinDesk.app (it carries its own Java runtime) and
 // puts it into /Applications. A previous FinDesk.app is moved to the Trash, not deleted, so it can be dragged
