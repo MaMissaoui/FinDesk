@@ -108,7 +108,8 @@ It installs the release checked out here and refuses uncommitted or unreleased c
 `-Pforce` is passed. It builds a self-contained `FinDesk.app` (it carries its own Java runtime) and
 copies it into `/Applications`. A previously installed `FinDesk.app` is moved to
 the Trash rather than deleted, so you can drag it back. Quit FinDesk first; the
-installer refuses to replace an app that is running. Building needs a JDK 21.
+installer refuses to replace an app that is running. Building needs a JDK 21; packaging
+refuses one older than 21.0.13.1, because the app ships with the JDK it is built with.
 Your data in `~/.findesk` is not touched.
 
 ## Data, privacy and security

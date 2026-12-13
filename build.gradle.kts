@@ -391,6 +391,41 @@ tasks.register("checkInstallSource") {
 tasks.matching { it.name == "createDistributable" }.configureEach { mustRunAfter("checkInstallSource") }
 tasks.matching { it.name == "verifyInstallerIcon" }.configureEach { mustRunAfter("checkInstallSource") }
 
+// jpackage copies the build's JDK into the app, so the app ships with that JDK's security state: v1.25.0
+// bundled Temurin 21.0.13+9, which predates the CVE-2026-114938 fix (memory corruption in the x86-64 Base64
+// decoder). Other vendors' builds below 21.0.13.0.3 also still trust the CAs that CVE-2026-114820 removed
+// from the store (Temurin itself had already dropped those roots); 21.0.13.1 carries both fixes.
+// Raise the minimum with every OpenJDK security release.
+//   ./gradlew checkBundledJdk
+val minimumBundledJdk = "21.0.13.1"
+
+tasks.register("checkBundledJdk") {
+    group = "verification"
+    description = "Fails when the JDK the app would bundle is older than $minimumBundledJdk"
+    doLast {
+        val home = File(compose.desktop.application.javaHome)
+        val release = File(home, "release")
+        check(release.isFile) { "No 'release' file in the JDK to be bundled ($home); run the build on a full JDK" }
+        val version = release.readLines()
+            .firstOrNull { it.startsWith("JAVA_VERSION=") }
+            ?.substringAfter('=')
+            ?.trim('"')
+            .takeIf { !it.isNullOrEmpty() }
+        check(version != null) { "'release' in $home has no JAVA_VERSION, so the bundled JDK's version is unknown" }
+        // compareToIgnoreOptional compares the version numbers only, so a vendor's +N build suffix never passes
+        val found = Runtime.Version.parse(version)
+        val required = Runtime.Version.parse(minimumBundledJdk)
+        check(found.compareToIgnoreOptional(required) >= 0) {
+            "The bundled JDK at $home is $version, but packaging requires at least $minimumBundledJdk. Update the JDK the build runs on and package again."
+        }
+        println("Bundled JDK OK: $version at $home")
+    }
+}
+
+// Every packaging path (plain and release) builds its runtime image through createRuntimeImage, so one hook
+// covers them all; test, run and ktlintCheck never bundle a runtime and stay independent of the check
+tasks.matching { it.name == "createRuntimeImage" }.configureEach { dependsOn("checkBundledJdk") }
+
 // One-step local install on macOS: builds the self-contained FinDesk.app (it carries its own Java runtime) and
 // puts it into /Applications. A previous FinDesk.app is moved to the Trash, not deleted, so it can be dragged
 // back. `install-mac.command` runs this on a double-click in Finder.
