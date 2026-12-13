@@ -6,6 +6,7 @@ import de.findesk.data.database.DatabaseCrypto
 import de.findesk.data.database.DatabaseFactory
 import de.findesk.i18n.AppStrings
 import de.findesk.i18n.StringKey
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -25,6 +26,10 @@ import java.util.zip.ZipOutputStream
 class BackupServiceTest {
     @TempDir
     lateinit var tmp: File
+
+    /** Windows can't delete a file that is still open, so [tmp] could not be cleaned up there. */
+    @AfterEach
+    fun closeDatabase() = DatabaseFactory.close()
 
     @Test
     fun `backup and restore round trip keeps the replaced data`() {
