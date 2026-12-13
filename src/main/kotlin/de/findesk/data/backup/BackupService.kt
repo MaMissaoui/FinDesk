@@ -2,6 +2,8 @@ package de.findesk.data.backup
 
 import de.findesk.data.database.DatabaseCrypto
 import de.findesk.data.database.DatabaseFactory
+import de.findesk.i18n.AppStrings
+import de.findesk.i18n.StringKey
 import de.findesk.util.FileSecurity
 import java.io.File
 import java.io.InputStream
@@ -25,9 +27,11 @@ import java.util.zip.ZipOutputStream
  * Writing starts at a private temp file that is owner-only from the first byte and is only moved into place
  * once the backup is complete; a failed run leaves no partial or world-readable ZIP behind.
  *
- * Restoring replaces the live database, so it is two-phase: [stageRestore] validates the backup and unpacks
- * it next to the data; [applyPendingRestore] (called at startup before the database opens) moves the current
- * data aside into `pre-restore-<timestamp>/` and puts the backup in place.
+ * Restoring replaces the live database, so it is two-phase: [stageRestore] unpacks and validates the backup
+ * in [STAGING_DIR] and renames it to the pending-restore directory only once validation has succeeded — so a
+ * process death can never leave a half-copied or unvalidated database waiting for the next start;
+ * [applyPendingRestore] (called at startup before the database opens) moves the current data aside into
+ * `pre-restore-<timestamp>/` and puts the backup in place.
  *
  * An encrypted database stays encrypted in the backup (`VACUUM INTO` keeps the key), so a backup can only be
  * restored with the passphrase that was in effect when it was made.
@@ -51,10 +55,14 @@ class BackupService(
         /** Holds a staged restore until the next start; see `PlaintextLeftovers`. */
         const val PENDING_DIR = "restore-pending"
 
+        /** Holds a backup from unpacking until validation succeeds, then becomes [PENDING_DIR] in one rename. */
+        const val STAGING_DIR = "restore-staging"
+
         /** `pre-restore-<timestamp>` folders hold the data a restore replaced. */
         const val PRE_RESTORE_PREFIX = "pre-restore-"
         private val CONTENT_DIRS = listOf("documents", "passports")
         private const val MAX_ENTRY_BYTES = 2L * 1024 * 1024 * 1024
+        private const val MAX_MANIFEST_BYTES = 64 * 1024
         private const val MAX_RESTORE_BYTES = 8L * 1024 * 1024 * 1024
         private val STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
     }
@@ -146,26 +154,37 @@ class BackupService(
     fun inspect(backup: File): BackupInfo = ZipFile(backup).use { zip ->
         val manifest = zip.getEntry(MANIFEST) ?: throw IllegalArgumentException("Not a FinDesk backup (no manifest)")
         require(zip.getEntry(DB_NAME) != null) { "Backup contains no database" }
-        val p = Properties().apply { zip.getInputStream(manifest).use { load(it) } }
+        // The entry's declared size is the archive's own claim, so the bytes are capped while reading:
+        // a compressed bomb must not be inflated into memory before it can be rejected
+        val bytes = zip.getInputStream(manifest).use { input ->
+            val capped = input.readNBytes(MAX_MANIFEST_BYTES + 1)
+            require(capped.size <= MAX_MANIFEST_BYTES) { "Not a FinDesk backup (manifest too large)" }
+            capped
+        }
+        val p = Properties().apply { load(bytes.inputStream()) }
         BackupInfo(p.getProperty("created", "?"), p.getProperty("appVersion", "?"), p.getProperty("transactions", "0").toLong(), p.getProperty("documents", "0").toInt())
     }
 
     /**
-     * Validates [backup] and unpacks it into the pending-restore directory. Nothing live is touched; the restore
-     * happens on the next start, where the startup gate asks for the backup's passphrase (or sets one for a
-     * plaintext backup). Throws [BackupPassphraseRequiredException] when the backup can't be opened with the current
-     * passphrase and [backupPassphrase] is missing or wrong, so a backup that can't be opened is never staged.
+     * Validates [backup] and unpacks it into a staging directory, which only becomes the pending restore — by
+     * one atomic rename — after validation succeeded. Nothing live is touched; the restore happens on the next
+     * start, where the startup gate asks for the backup's passphrase (or sets one for a plaintext backup).
+     * Throws [BackupPassphraseRequiredException] when the backup can't be opened with the current passphrase
+     * and [backupPassphrase] is missing or wrong, so a backup that can't be opened is never staged.
      */
     fun stageRestore(backup: File, backupPassphrase: String? = null): BackupInfo {
         val info = inspect(backup)
         val pending = File(dataDir, PENDING_DIR)
+        // As today, a new restore discards an earlier staged one first
         pending.deleteRecursively()
-        FileSecurity.secureDirectory(pending)
+        val staging = File(dataDir, STAGING_DIR)
+        staging.deleteRecursively()
+        FileSecurity.secureDirectory(staging)
         try {
             ZipFile(backup).use { zip ->
                 var budget = maxRestoreBytes
                 zip.entries().asSequence().filter { !it.isDirectory && it.name != MANIFEST }.forEach { entry ->
-                    val out = safeTarget(pending, entry.name)
+                    val out = safeTarget(staging, entry.name)
                     require(entry.size <= MAX_ENTRY_BYTES) { "Entry ${entry.name} is too large" }
                     FileSecurity.secureDirectory(out.parentFile)
                     // Counted while copying: the sizes in the ZIP directory are the archive's own claim
@@ -176,20 +195,37 @@ class BackupService(
                     budget -= written
                 }
             }
-            val db = File(pending, DB_NAME)
+            val db = File(staging, DB_NAME)
             val readable = try {
-                countRows(db, "accounts")
+                connect(db).use { c ->
+                    requirePlainSchema(c)
+                    countRows(c, "accounts")
+                }
             } catch (e: DatabaseCrypto.WrongPassphraseException) {
                 if (backupPassphrase == null) throw BackupPassphraseRequiredException(wrongPassphraseGiven = false)
                 try {
-                    DatabaseCrypto.open(db, backupPassphrase).use { c -> countRows(c, "accounts") }
+                    DatabaseCrypto.open(db, backupPassphrase).use { c ->
+                        requirePlainSchema(c)
+                        countRows(c, "accounts")
+                    }
                 } catch (e: DatabaseCrypto.WrongPassphraseException) {
                     throw BackupPassphraseRequiredException(wrongPassphraseGiven = true)
                 }
             }
             require(readable >= 0) { "Backup database is unreadable" }
-        } catch (e: Exception) {
+            // The validation connections are closed, so nothing can be pending in a journal or WAL they rolled
+            // next to the staged database; it must not ride along into the pending restore
+            listOf("-journal", "-wal", "-shm").forEach { File(staging, DB_NAME + it).delete() }
+            // Only a validated backup becomes pending: one rename of the whole directory (same parent, so
+            // atomic), never a half-copied or unvalidated database
             pending.deleteRecursively()
+            try {
+                Files.move(staging.toPath(), pending.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(staging.toPath(), pending.toPath())
+            }
+        } catch (e: Exception) {
+            staging.deleteRecursively()
             throw e
         }
         return info
@@ -197,14 +233,18 @@ class BackupService(
 
     fun cancelPendingRestore() {
         File(dataDir, PENDING_DIR).deleteRecursively()
+        // A staging directory left by a process death is never applied; it goes with the pending one
+        File(dataDir, STAGING_DIR).deleteRecursively()
     }
 
     /**
      * If a restore is staged, moves the current database, documents and passports into `pre-restore-<timestamp>/`
-     * and puts the staged ones in place. Must run before the database is opened. Returns the folder holding the
-     * previous data, or null if there was nothing to restore.
+     * and puts the staged ones in place. A leftover [STAGING_DIR] (a process death between unpack and validation)
+     * is deleted, never applied. Must run before the database is opened. Returns the folder holding the previous
+     * data, or null if there was nothing to restore.
      */
     fun applyPendingRestore(): File? {
+        File(dataDir, STAGING_DIR).deleteRecursively()
         val pending = File(dataDir, PENDING_DIR)
         if (!File(pending, DB_NAME).isFile) {
             pending.deleteRecursively()
@@ -252,5 +292,31 @@ class BackupService(
 
     private fun countRows(c: Connection, table: String): Long = c.createStatement().use { st ->
         st.executeQuery("SELECT COUNT(*) FROM $table").use { rs -> if (rs.next()) rs.getLong(1) else 0 }
+    }
+
+    /**
+     * The first query on a staged backup's database, and an allowlist rather than a blocklist: rows of
+     * `sqlite_master` can be written by hand (`PRAGMA writable_schema`), so a known-bad `type` or SQL prefix
+     * proves nothing — a table row whose `CREATE ... VIRTUAL TABLE` statement hides that prefix behind an SQL
+     * comment passes a blocklist, and the next query still runs the virtual table's constructor. SQLite stores
+     * a genuine object's statement normalised, so only `CREATE TABLE `, `CREATE INDEX ` and
+     * `CREATE UNIQUE INDEX ` (and no statement at all for an automatic index) are accepted; everything else is
+     * rejected. FinDesk creates no views, triggers or virtual tables, and crafted ones are how SQLite below
+     * 3.54 is attacked (CVE-2026-119371 and friends). Run before any other query, so a crafted `accounts`
+     * object is caught here rather than compiled by a count.
+     */
+    private fun requirePlainSchema(c: Connection) {
+        val unexpected = c.createStatement().use { st ->
+            st.executeQuery("SELECT type, sql FROM sqlite_master").use { rs ->
+                generateSequence { if (rs.next()) rs.getString(1) to rs.getString(2) else null }.firstOrNull { (type, sql) ->
+                    when (type) {
+                        "table" -> sql == null || !sql.startsWith("CREATE TABLE ")
+                        "index" -> sql != null && !sql.startsWith("CREATE INDEX ") && !sql.startsWith("CREATE UNIQUE INDEX ")
+                        else -> true
+                    }
+                }
+            }
+        }
+        require(unexpected == null) { AppStrings[StringKey.ErrorBackupUnexpectedSchema] }
     }
 }
