@@ -48,10 +48,29 @@ stores everything on your machine. The most relevant areas are:
   uploaded automatically. PIN/TAN/passphrase/user id/account numbers are masked;
   the bank's answers (names, purposes, amounts, balances) are not, so the saved
   file is owner-only and users are told to review it before sharing.
+- A stored document path is never followed: only its file name counts, inside the
+  profile's `documents/` folder, and "Open" hands only document types FinDesk
+  itself stores to the operating system.
+- A backup is untrusted input. It is unpacked and checked in `restore-staging/`,
+  and becomes a pending restore only after it passed. Its database may hold
+  nothing but ordinary tables and indices (no views, triggers or virtual tables),
+  and every connection sets `PRAGMA trusted_schema = OFF`.
+- Installers bundle the Java runtime they are built with, so packaging refuses one
+  older than the latest security release we checked (`minimumBundledJdk` in
+  `build.gradle.kts`).
 - Money-moving operations (transfers, scheduled transfers, standing orders) go
   through a single, guarded code path that requires explicit confirmation and
   an EUR account, and writes an audit-log entry.
 - **Never run this software against a real bank in an automated test.**
+
+## Known limitation: SQLite
+
+The encrypted SQLite driver bundles SQLite 3.53.4. Several memory-safety flaws
+(CVE-2026-119371 to -119379 and CVE-2026-119591) are fixed in SQLite 3.54.0, but no
+release of the encrypted driver includes it yet. They need a crafted database or
+crafted SQL. FinDesk never runs SQL from outside, and the checks above refuse a
+backup with a crafted view, trigger or virtual table. SQLite still has to parse
+a backup's schema to open it, so only restore backups you made yourself.
 
 ## Supported versions
 
