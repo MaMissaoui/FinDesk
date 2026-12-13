@@ -101,4 +101,36 @@ class ParserEdgeCasesTest {
         <NAME>Test</NAME>
         </STMTTRN>
     """.trimIndent()
+
+    @Test
+    fun `a camt file with 20000 nested elements inside the account id throws an exception`() {
+        val deep = buildString {
+            append("<?xml version=\"1.0\"?><Document><BkToCstmrStmt><Stmt><Acct><Id><IBAN>")
+            repeat(20_000) { append("<n>") }
+            append("DE89370400440532013000")
+            repeat(20_000) { append("</n>") }
+            append("</IBAN></Id></Acct></Stmt></BkToCstmrStmt></Document>")
+        }.toByteArray()
+
+        val thrown = runCatching { CamtParser.parse(deep) }.exceptionOrNull()
+        // The nesting limit must fail the parse as an Exception; unbounded, textContent overflows with an Error
+        assertTrue(thrown is Exception, "got ${thrown?.javaClass}")
+    }
+
+    @Test
+    fun `an ofx 2 file with 20000 nested elements inside the account id throws an exception`() {
+        val deep = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<OFX>\n<BANKMSGSRSV1><STMTTRNRS><STMTRS>\n")
+            append("<BANKTRANLIST>")
+            append(transaction("20261003000000", "-45.67", "REF-1"))
+            append("</BANKTRANLIST>\n<BANKACCTFROM><ACCTID>")
+            repeat(20_000) { append("<n>") }
+            append("DE89370400440532013000")
+            repeat(20_000) { append("</n>") }
+            append("</ACCTID></BANKACCTFROM>\n</STMTRS></STMTTRNRS></BANKMSGSRSV1>\n</OFX>")
+        }.toByteArray()
+
+        val thrown = runCatching { OfxParser.parse(deep) }.exceptionOrNull()
+        assertTrue(thrown is Exception, "got ${thrown?.javaClass}")
+    }
 }
