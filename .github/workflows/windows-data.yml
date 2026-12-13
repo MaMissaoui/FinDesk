@@ -1,0 +1,117 @@
+name: Windows data
+
+# A restore renames whole directories right after SQLite closed its files, and document paths
+# are built with both separators; Windows blocks renames of open handles and normalises the
+# separators differently, so the restore and document path tests need a real Windows runner.
+# The plain CI workflow runs the full suite on Linux only. BackupServiceTest may skip up to
+# four tests here (three need POSIX permissions, one needs symbolic links); a skip in any
+# other class means the test never ran on Windows and must fail rather than look green.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/main/kotlin/de/findesk/data/**"
+      - "src/main/kotlin/de/findesk/document/**"
+      - "src/main/kotlin/de/findesk/util/**"
+      - "src/main/kotlin/de/findesk/ui/platform/**"
+      - "src/test/kotlin/de/findesk/data/BackupServiceTest.kt"
+      - "src/test/kotlin/de/findesk/data/PlaintextLeftoversTest.kt"
+      - "src/test/kotlin/de/findesk/util/AppPathsTest.kt"
+      - "src/test/kotlin/de/findesk/ui/platform/OpenDocumentTest.kt"
+      - "src/test/kotlin/de/findesk/document/DocumentServiceTest.kt"
+      - "build.gradle.kts"
+      - "gradle/**"
+      - ".github/workflows/windows-data.yml"
+  pull_request:
+    paths:
+      - "src/main/kotlin/de/findesk/data/**"
+      - "src/main/kotlin/de/findesk/document/**"
+      - "src/main/kotlin/de/findesk/util/**"
+      - "src/main/kotlin/de/findesk/ui/platform/**"
+      - "src/test/kotlin/de/findesk/data/BackupServiceTest.kt"
+      - "src/test/kotlin/de/findesk/data/PlaintextLeftoversTest.kt"
+      - "src/test/kotlin/de/findesk/util/AppPathsTest.kt"
+      - "src/test/kotlin/de/findesk/ui/platform/OpenDocumentTest.kt"
+      - "src/test/kotlin/de/findesk/document/DocumentServiceTest.kt"
+      - "build.gradle.kts"
+      - "gradle/**"
+      - ".github/workflows/windows-data.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-data-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  data:
+    name: Restore and documents on Windows
+    runs-on: windows-latest
+    # A hung Gradle daemon or a stuck download should fail fast instead of holding a runner for hours.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Run the Windows restore and document tests
+        shell: bash
+        run: ./gradlew --no-daemon test --continue --tests 'de.findesk.data.BackupServiceTest' --tests 'de.findesk.data.PlaintextLeftoversTest' --tests 'de.findesk.util.AppPathsTest' --tests 'de.findesk.ui.platform.OpenDocumentTest' --tests 'de.findesk.document.DocumentServiceTest'
+
+      # BackupServiceTest legitimately skips up to four tests on Windows: three need POSIX
+      # permissions and one needs symbolic links. A skip in any other class means the test
+      # never ran on Windows, which must fail the build rather than look green.
+      - name: Fail if a class ran no test or skipped too much
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          check_class() {
+            local class=$1 max_skipped=$2
+            local file="build/test-results/test/TEST-$class.xml"
+            if [ ! -f "$file" ]; then
+              echo "::error::$class produced no test results ($file is missing)"
+              status=1
+              return
+            fi
+            local suite tests skipped
+            suite=$(grep -m1 '<testsuite ' "$file")
+            tests=$(printf '%s' "$suite" | sed -n 's/.* tests="\([0-9]*\)".*/\1/p')
+            skipped=$(printf '%s' "$suite" | sed -n 's/.* skipped="\([0-9]*\)".*/\1/p')
+            echo "$class: tests=$tests skipped=$skipped"
+            if [ -z "$tests" ] || [ -z "$skipped" ] || [ $((tests - skipped)) -eq 0 ]; then
+              echo "::error::$class ran no tests on Windows"
+              status=1
+              return
+            fi
+            if [ "$skipped" -gt "$max_skipped" ]; then
+              echo "::error::$class skipped $skipped tests on Windows, at most $max_skipped allowed"
+              status=1
+            fi
+          }
+          check_class de.findesk.data.BackupServiceTest 4
+          check_class de.findesk.data.PlaintextLeftoversTest 0
+          check_class de.findesk.util.AppPathsTest 0
+          check_class de.findesk.ui.platform.OpenDocumentTest 0
+          check_class de.findesk.document.DocumentServiceTest 0
+          exit $status
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-data-test-results
+          path: build/test-results
+          if-no-files-found: ignore
+          retention-days: 7
