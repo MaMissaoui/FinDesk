@@ -58,7 +58,8 @@ class BackupServiceTest {
         assertTrue(service.hasPendingRestore)
         assertEquals(2, data.transactionRepo.findItems().size, "nothing changes before restart")
 
-        // Restart
+        // Restart: the old process is gone, so its database is closed before the restore is applied
+        DatabaseFactory.close()
         DatabaseFactory.init(dataDir.absolutePath)
         val previous = DatabaseFactory.restoredFrom!!
         assertFalse(service.hasPendingRestore)
