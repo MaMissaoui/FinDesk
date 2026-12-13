@@ -350,6 +350,9 @@ enum class StringKey {
     BackupPassphraseTitle,
     BackupPassphraseText,
     BackupNote,
+
+    /** Restore refused: the backup's database holds views, triggers or virtual tables, which FinDesk never creates. */
+    ErrorBackupUnexpectedSchema,
     Execution,
     ExecuteNow,
     ExecuteInstant,

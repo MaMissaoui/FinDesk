@@ -28,6 +28,7 @@ class PlaintextLeftoversTest {
         write(File(root, db))
         write(File(root, backup))
         write(File(root, "${BackupService.PENDING_DIR}/$db"))
+        write(File(root, "${BackupService.STAGING_DIR}/$db"))
         write(File(root, "${ProfileStore.PROFILES_DIR}/business/$db"))
         write(File(root, "${ProfileStore.DELETED_DIR}/old-20260101-120000/$db"))
     }
@@ -51,6 +52,7 @@ class PlaintextLeftoversTest {
                 "${ProfileStore.DELETED_DIR}/old-20260101-120000/$db" to Kind.DELETED_PROFILE,
                 "${ProfileStore.PROFILES_DIR}/business/$db" to Kind.OTHER_PROFILE,
                 "${BackupService.PENDING_DIR}/$db" to Kind.PENDING_RESTORE,
+                "${BackupService.STAGING_DIR}/$db" to Kind.PENDING_RESTORE,
             ),
             found.map { it.path to it.kind },
         )

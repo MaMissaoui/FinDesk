@@ -53,6 +53,10 @@ object DatabaseCrypto {
             throw if (e.resultCode == SQLiteErrorCode.SQLITE_NOTADB) WrongPassphraseException() else e
         }
         try {
+            // Before anything reads a schema: hardening SQLite recommends this for a database file from
+            // elsewhere, and it is what keeps a crafted schema's views, triggers, and CHECK and index
+            // expressions from calling functions with side effects
+            connection.createStatement().use { it.execute("PRAGMA trusted_schema = OFF") }
             connection.createStatement().use { it.executeQuery("SELECT count(*) FROM sqlite_master").use { rs -> rs.next() } }
         } catch (e: SQLiteException) {
             connection.close()

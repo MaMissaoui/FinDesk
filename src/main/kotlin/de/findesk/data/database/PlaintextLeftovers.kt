@@ -17,6 +17,8 @@ import java.io.File
  *    ([ProfileStore.delete]).
  *  - `restore-pending/findesk.db`: a validated backup waiting for the next start
  *    ([BackupService.stageRestore]).
+ *  - `restore-staging/findesk.db`: a backup left mid-unpack or mid-validation by a process death — the next
+ *    start deletes it without applying it ([BackupService.stageRestore]).
  *  - another profile's `findesk.db`: those are only encrypted once that profile has been opened.
  *
  * A backup ZIP copied outside the data directory can't be found from here and is not covered.
@@ -52,6 +54,8 @@ object PlaintextLeftovers {
             // Another profile stays plaintext until it is opened, so report it from here
             if (dataDir != activeDataDir) leftovers.addIfPlaintext(File(dataDir, BackupService.DB_NAME), Kind.OTHER_PROFILE, rootDir)
             leftovers.addIfPlaintext(File(File(dataDir, BackupService.PENDING_DIR), BackupService.DB_NAME), Kind.PENDING_RESTORE, rootDir)
+            // Same plaintext database when a process died mid-stage; reported the same way
+            leftovers.addIfPlaintext(File(File(dataDir, BackupService.STAGING_DIR), BackupService.DB_NAME), Kind.PENDING_RESTORE, rootDir)
             dataDir.listFiles()
                 ?.filter { it.isDirectory && it.name.startsWith(BackupService.PRE_RESTORE_PREFIX) }
                 ?.forEach { leftovers.addIfPlaintext(File(it, BackupService.DB_NAME), Kind.PRE_RESTORE, rootDir) }
