@@ -27,13 +27,18 @@ object AppPaths {
     val documentsDir: File get() = File(dataDir, "documents")
 
     /**
-     * Stored document paths are absolute. After a restore into another data directory (or on another machine) they
-     * point to the old location, so fall back to the current documents folder; stored names are unique (UUID prefix).
+     * Resolves a stored document path for display and opening. The stored value comes from the database, and a
+     * restored backup can come from another machine — or another person — so it is never followed or even probed
+     * (on Windows, merely asking about a `\\server\share` path contacts that server). Documents always live flat
+     * in [documentsDir] under a UUID-prefixed name, so only the last path segment is used: the result is always
+     * inside [documentsDir], on every OS (both separators, because a database can come from another OS).
      */
     fun resolveDocument(storedPath: String): File {
-        val stored = File(storedPath)
-        if (stored.exists()) return stored
-        val relocated = File(documentsDir, stored.name)
-        return if (relocated.exists()) relocated else stored
+        val name = storedPath.substringAfterLast('/').substringAfterLast('\\')
+        // A name FinDesk never stores; never throw, whatever the database holds
+        if (name.isEmpty() || name == "." || name == ".." || name.contains('\u0000')) {
+            return File(documentsDir, "invalid-document")
+        }
+        return File(documentsDir, name)
     }
 }

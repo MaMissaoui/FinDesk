@@ -27,24 +27,29 @@ class TransactionsAttachDocumentsTest {
 
     private val today = LocalDate.of(2026, 10, 15)
     private lateinit var data: TestData
+    private var previousHome: String? = null
 
     @BeforeEach
     fun setup() {
         TestDatabase.init()
         data = TestData()
+        // Stored paths resolve through AppPaths.documentsDir, so the injected folder has to be that folder
+        previousHome = System.getProperty("findesk.home")
+        System.setProperty("findesk.home", tmp.absolutePath)
     }
 
     @AfterEach
     fun resetBusy() {
         // Busy is process-wide; leave it idle for the next test even if an assertion failed early
         repeat(10) { Busy.end() }
+        if (previousHome == null) System.clearProperty("findesk.home") else System.setProperty("findesk.home", previousHome)
     }
 
     private fun png(name: String = "bon.png"): File = File(tmp, name).also {
         ImageIO.write(BufferedImage(5, 5, BufferedImage.TYPE_INT_RGB), "png", it)
     }
 
-    private fun service(engine: OcrEngine, name: String = "docs") = DocumentService(
+    private fun service(engine: OcrEngine, name: String = "documents") = DocumentService(
         ocrService = OcrService(engine = engine),
         documentsDir = File(tmp, name),
     )

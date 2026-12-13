@@ -5,6 +5,7 @@ import de.findesk.document.DocumentService
 import de.findesk.document.OcrEngine
 import de.findesk.document.OcrService
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -22,9 +23,19 @@ class DocumentUploadBusyTest {
     @TempDir
     lateinit var tmp: File
 
+    private var previousHome: String? = null
+
     @BeforeEach
     fun setup() {
         TestDatabase.init()
+        // Stored paths resolve through AppPaths.documentsDir, so the injected folder has to be that folder
+        previousHome = System.getProperty("findesk.home")
+        System.setProperty("findesk.home", tmp.absolutePath)
+    }
+
+    @AfterEach
+    fun restoreHome() {
+        if (previousHome == null) System.clearProperty("findesk.home") else System.setProperty("findesk.home", previousHome)
     }
 
     /** Blocks on the second recognition, so the batch is provably still running. */

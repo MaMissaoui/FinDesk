@@ -732,21 +732,28 @@ class ViewModelsTest {
 
     @Test
     fun `receipts attached from the detail panel are linked to the transaction`() = runBlocking {
-        val docsDir = File(tmp, "docs")
-        val documentService = de.findesk.document.DocumentService(ocrService = de.findesk.document.OcrService(engine = null), documentsDir = docsDir)
-        val vm = TransactionsViewModel(today = { today }, documentService = documentService)
-        vm.loadTransactions().join()
-        val rewe = vm.state.value.transactions.first { it.partnerName == "REWE" }
-        val png = File(tmp, "bon.png").also { javax.imageio.ImageIO.write(java.awt.image.BufferedImage(5, 5, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it) }
+        // Stored paths resolve through AppPaths.documentsDir, so the injected folder has to be that folder
+        val docsDir = File(tmp, "documents")
+        val previousHome = System.getProperty("findesk.home")
+        try {
+            System.setProperty("findesk.home", tmp.absolutePath)
+            val documentService = de.findesk.document.DocumentService(ocrService = de.findesk.document.OcrService(engine = null), documentsDir = docsDir)
+            val vm = TransactionsViewModel(today = { today }, documentService = documentService)
+            vm.loadTransactions().join()
+            val rewe = vm.state.value.transactions.first { it.partnerName == "REWE" }
+            val png = File(tmp, "bon.png").also { javax.imageio.ImageIO.write(java.awt.image.BufferedImage(5, 5, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it) }
 
-        vm.selectTransaction(rewe).join()
-        assertTrue(vm.state.value.selectedDocuments.isEmpty())
-        vm.attachDocuments(rewe.id, listOf(png)).join()
+            vm.selectTransaction(rewe).join()
+            assertTrue(vm.state.value.selectedDocuments.isEmpty())
+            vm.attachDocuments(rewe.id, listOf(png)).join()
 
-        assertEquals(listOf("bon.png"), vm.state.value.selectedDocuments.map { it.fileName })
-        assertEquals(1, vm.state.value.transactions.first { it.id == rewe.id }.documentCount)
-        assertEquals(1, vm.state.value.selected!!.documentCount, "open panel refreshed")
-        vm.close()
+            assertEquals(listOf("bon.png"), vm.state.value.selectedDocuments.map { it.fileName })
+            assertEquals(1, vm.state.value.transactions.first { it.id == rewe.id }.documentCount)
+            assertEquals(1, vm.state.value.selected!!.documentCount, "open panel refreshed")
+            vm.close()
+        } finally {
+            if (previousHome == null) System.clearProperty("findesk.home") else System.setProperty("findesk.home", previousHome)
+        }
     }
 
     @Test

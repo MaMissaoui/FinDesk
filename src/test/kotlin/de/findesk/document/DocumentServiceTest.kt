@@ -9,6 +9,7 @@ import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDPageContentStream
 import org.apache.pdfbox.pdmodel.font.PDType1Font
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -26,14 +27,23 @@ class DocumentServiceTest {
     private lateinit var data: TestData
     private lateinit var service: DocumentService
     private lateinit var docsDir: File
+    private var previousHome: String? = null
 
     @BeforeEach
     fun setup() {
         TestDatabase.init()
         data = TestData()
         docsDir = File(tmp, "documents")
+        // Stored paths resolve through AppPaths.documentsDir, so the injected folder has to be that folder
+        previousHome = System.getProperty("findesk.home")
+        System.setProperty("findesk.home", tmp.absolutePath)
         // No OCR engine: PDF text layers still work via PDFBox
         service = DocumentService(ocrService = OcrService(engine = null), documentsDir = docsDir)
+    }
+
+    @AfterEach
+    fun restoreHome() {
+        if (previousHome == null) System.clearProperty("findesk.home") else System.setProperty("findesk.home", previousHome)
     }
 
     private fun textPdf(name: String, vararg lines: String): File {
