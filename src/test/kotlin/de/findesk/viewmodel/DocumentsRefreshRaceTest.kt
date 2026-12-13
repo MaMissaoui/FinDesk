@@ -8,6 +8,7 @@ import de.findesk.model.DocumentItem
 import de.findesk.repository.DocumentRepository
 import de.findesk.repository.DocumentRepositoryImpl
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -23,11 +24,20 @@ class DocumentsRefreshRaceTest {
     lateinit var tmp: File
 
     private lateinit var data: TestData
+    private var previousHome: String? = null
 
     @BeforeEach
     fun setup() {
         TestDatabase.init()
         data = TestData()
+        // Stored paths resolve through AppPaths.documentsDir, so the injected folder has to be that folder
+        previousHome = System.getProperty("findesk.home")
+        System.setProperty("findesk.home", tmp.absolutePath)
+    }
+
+    @AfterEach
+    fun restoreHome() {
+        if (previousHome == null) System.clearProperty("findesk.home") else System.setProperty("findesk.home", previousHome)
     }
 
     /** Delegates to the real repository and blocks the very first `findItems` until released. */

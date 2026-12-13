@@ -70,6 +70,7 @@ import de.findesk.ui.navigation.NavigationArgs
 import de.findesk.ui.navigation.Screen
 import de.findesk.ui.navigation.ScreenRequest
 import de.findesk.ui.platform.Platform
+import de.findesk.ui.platform.openDocument
 import de.findesk.ui.theme.amountColor
 import de.findesk.ui.theme.balanceToneColor
 import de.findesk.ui.theme.figure
@@ -1677,10 +1678,7 @@ internal fun TransactionDetailDialog(
                 documents.forEach { d ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(d.fileName, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                        AppTextButton(onClick = {
-                            val f = java.io.File(d.filePath)
-                            if (f.exists() && java.awt.Desktop.isDesktopSupported()) Thread { java.awt.Desktop.getDesktop().open(f) }.start()
-                        }) { Text(s[StringKey.Open]) }
+                        AppTextButton(onClick = { openDocument(java.io.File(d.filePath)) }) { Text(s[StringKey.Open]) }
                     }
                 }
 

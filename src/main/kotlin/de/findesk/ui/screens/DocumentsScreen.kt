@@ -29,6 +29,7 @@ import de.findesk.i18n.strings
 import de.findesk.model.DocumentItem
 import de.findesk.model.TransactionItem
 import de.findesk.ui.components.*
+import de.findesk.ui.platform.openDocument
 import de.findesk.ui.platform.revealInFileManager
 import de.findesk.ui.platform.revealLabel
 import de.findesk.ui.theme.inflowColor
@@ -36,7 +37,6 @@ import de.findesk.util.Formats
 import de.findesk.viewmodel.DocumentTab
 import de.findesk.viewmodel.DocumentsState
 import de.findesk.viewmodel.DocumentsViewModel
-import java.awt.Desktop
 import java.io.File
 
 @Composable
@@ -127,7 +127,7 @@ fun DocumentsScreen() {
                 LazyColumn {
                     items(state.documents, key = { it.id }) { doc ->
                         RowContextMenu(
-                            menuItem(s[StringKey.Open]) { openExternally(File(doc.filePath)) },
+                            menuItem(s[StringKey.Open]) { openDocument(File(doc.filePath)) },
                             menuItem(s[revealLabel()]) { revealInFileManager(File(doc.filePath)) },
                             doc.linkedTransactionId?.let { menuItem(s[StringKey.Unlink]) { vm.unlinkFromTransaction(doc.id) } },
                             menuItem(s[StringKey.Delete]) { confirmDelete = doc },
@@ -228,7 +228,7 @@ private fun DocumentDetail(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppOutlinedButton(
-                    onClick = { openExternally(File(doc.filePath)) },
+                    onClick = { openDocument(File(doc.filePath)) },
                 ) { Text(s[StringKey.Open]) }
                 AppOutlinedButton(
                     onClick = onReprocess,
@@ -251,7 +251,7 @@ private fun DocumentDetail(
                         .fillMaxWidth()
                         .heightIn(max = 360.dp)
                         .clickable(
-                            onClick = { openExternally(File(doc.filePath)) },
+                            onClick = { openDocument(File(doc.filePath)) },
                             onClickLabel = s.format(StringKey.OpenPreviewNamed, doc.fileName),
                             role = Role.Button,
                         ),
@@ -319,11 +319,5 @@ private fun LinkCandidateRow(txn: TransactionItem, badge: String?, onLink: () ->
             )
         }
         AppTextButton(onClick = onLink) { Text(strings()[StringKey.Link]) }
-    }
-}
-
-private fun openExternally(file: File) {
-    if (file.exists() && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-        Thread { Desktop.getDesktop().open(file) }.start()
     }
 }
