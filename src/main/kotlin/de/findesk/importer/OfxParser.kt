@@ -257,6 +257,8 @@ object OfxParser {
         setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
         isXIncludeAware = false
         isExpandEntityReferences = false
+        // Untrusted input: bound the element nesting so a pathological file becomes a parse error, not a stack overflow
+        setAttribute("http://www.oracle.com/xml/jaxp/properties/maxElementDepth", "64")
     }.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
 
     private fun Element.children(name: String): List<Element> = (0 until childNodes.length).map { childNodes.item(it) }.filterIsInstance<Element>().filter { (it.localName ?: it.nodeName) == name }

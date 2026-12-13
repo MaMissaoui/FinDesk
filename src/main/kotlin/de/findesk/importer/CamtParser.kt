@@ -229,6 +229,8 @@ object CamtParser {
         setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
         isXIncludeAware = false
         isExpandEntityReferences = false
+        // Untrusted input: bound the element nesting so a pathological file becomes a parse error, not a stack overflow
+        setAttribute("http://www.oracle.com/xml/jaxp/properties/maxElementDepth", "64")
     }.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
 
     private fun isZip(bytes: ByteArray) = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
